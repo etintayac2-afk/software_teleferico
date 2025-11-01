@@ -8,7 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
     deleteReport: 'logica/delete_report.php',
     getOccupancy: 'logica/get_occupancy.php',
     saveComment: 'logica/save_comment.php',
-    login: 'logica/login.php',
+    login: 'login.php',
     logout: 'logica/logout.php'
   };
 
@@ -156,6 +156,20 @@ async function showStationPanel(stationName, stationId, API) {
 
   panel.classList.remove('hidden');
   title.textContent = stationName || 'Estación';
+  // Guardar estación actual en el panel para otras acciones
+  panel.dataset.stationId = stationId;
+
+  // Mostrar y configurar el botón 'Abrir en Google Maps' inmediatamente usando el nombre
+  try {
+    const openMapsBtn = document.getElementById('openMapsBtn');
+    if (openMapsBtn) {
+      const q = encodeURIComponent((stationName || `Estación ${stationId}`));
+      openMapsBtn.href = `https://www.google.com/maps/search/?api=1&query=${q}`;
+      openMapsBtn.classList.remove('hidden');
+    }
+  } catch (e) {
+    // no crítico
+  }
 
   try {
     const res = await fetch(`${API.getOccupancy}?station_id=${encodeURIComponent(stationId)}`);
@@ -176,6 +190,209 @@ async function showStationPanel(stationName, stationId, API) {
   } catch (e) {
     console.error('Error al obtener ocupación', e);
   }
+
+  // Cargar mapa de la estación inmediatamente al seleccionar
+  try {
+    const mres = await fetch(`logica/get_station_location.php?station_id=${encodeURIComponent(stationId)}`, { credentials: 'same-origin' });
+    if (mres.ok) {
+      const mjson = await mres.json();
+      console.log('get_station_location response:', mjson);
+      const mapContainer = document.getElementById('stationMapContainer');
+      if (mapContainer) {
+        mapContainer.classList.remove('hidden');
+        mapContainer.innerHTML = '<p>Cargando mapa...</p>'; // placeholder visible
+        // reutilizamos renderStationMap: espera (mjson, container)
+        renderStationMap(mjson, mapContainer);
+      }
+
+      // Configurar botón grande de apertura en Google Maps (fallback)
+      const openMapsBtn = document.getElementById('openMapsBtn');
+      if (openMapsBtn) {
+        let mapsUrl = '';
+        if (typeof mjson.lat === 'number' && typeof mjson.lng === 'number') {
+          mapsUrl = `https://www.google.com/maps/search/?api=1&query=${mjson.lat},${mjson.lng}`;
+        } else if (mjson.q) {
+          mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mjson.q + '')}`;
+        }
+        if (mapsUrl) {
+          openMapsBtn.href = mapsUrl;
+          openMapsBtn.classList.remove('hidden');
+        } else {
+          openMapsBtn.classList.add('hidden');
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('No se pudo cargar mapa de la estación', err);
+    const mapContainer = document.getElementById('stationMapContainer');
+    if (mapContainer) {
+      mapContainer.classList.remove('hidden');
+      mapContainer.innerHTML = '<p class="err">No se pudo cargar el mapa de la estación.</p>';
+    }
+  }
+}
+
+// Manejo del botón de rutas alternas
+document.addEventListener('DOMContentLoaded', () => {
+  const routesBtn = document.getElementById('alternateRoutesBtn');
+  const routesBox = document.getElementById('alternateRoutes');
+  if (!routesBtn || !routesBox) return;
+  // attach once
+  if (!routesBtn.dataset.listenerAttached) {
+    routesBtn.addEventListener('click', handleAlternateRoutesClick);
+    routesBtn.dataset.listenerAttached = '1';
+  }
+});
+
+async function handleAlternateRoutesClick() {
+  const routesBtn = document.getElementById('alternateRoutesBtn');
+  const routesBox = document.getElementById('alternateRoutes');
+  const panel = document.getElementById('stationPanel');
+  const stationId = panel?.dataset?.stationId;
+  if (!routesBtn || !routesBox) return;
+
+  if (!stationId) {
+    alert('Selecciona primero una estación.');
+    return;
+  }
+
+  // Toggle: si el contenedor está abierto, ciérralo
+  if (!routesBox.classList.contains('hidden')) {
+    routesBox.classList.add('hidden');
+    routesBtn.textContent = 'Ver rutas alternas';
+    return;
+  }
+
+  routesBox.classList.remove('hidden');
+  routesBox.innerHTML = '<p>Cargando rutas alternas…</p>';
+
+  try {
+    const res = await fetch(`logica/get_alternate_routes.php?station_id=${encodeURIComponent(stationId)}`, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || !Array.isArray(data.routes)) throw new Error('Respuesta inválida');
+
+    if (data.routes.length === 0) {
+      routesBox.innerHTML = '<p>No se encontraron rutas alternas para esta estación.</p>';
+    } else {
+      const ul = document.createElement('ul');
+      ul.className = 'routes-list';
+      data.routes.forEach(r => {
+        const li = document.createElement('li');
+        li.className = 'route-item';
+        li.innerHTML = `<strong>${escapeHtml(r.title)}</strong><div class="route-meta">Duración: ${escapeHtml(r.duration)}</div>`;
+        if (Array.isArray(r.steps) && r.steps.length) {
+          const steps = document.createElement('ol');
+          steps.className = 'route-steps';
+          r.steps.forEach(s => {
+            const sLi = document.createElement('li');
+            sLi.textContent = s;
+            steps.appendChild(sLi);
+          });
+          li.appendChild(steps);
+        }
+        ul.appendChild(li);
+      });
+      routesBox.innerHTML = '';
+      routesBox.appendChild(ul);
+    }
+    routesBtn.textContent = 'Ocultar rutas';
+
+    // El mapa se carga al seleccionar la estación (showStationPanel), no aquí.
+  } catch (err) {
+    console.error('Error al obtener rutas alternas', err);
+    routesBox.innerHTML = '<p class="err">No se pudieron cargar las rutas alternas.</p>';
+  }
+}
+
+function renderStationMap(mjson, container) {
+  // El contenedor para el mapa tendrá id mapContainer
+  let mapContainer = container.querySelector('#mapContainer');
+  if (!mapContainer) {
+    mapContainer = document.createElement('div');
+    mapContainer.id = 'mapContainer';
+    mapContainer.className = 'station-map';
+    container.appendChild(mapContainer);
+  }
+
+  if (!mjson || !mjson.ok) {
+    mapContainer.innerHTML = '<p class="err">No hay datos de ubicación para esta estación.</p>';
+    return;
+  }
+
+  // Prefiera coordenadas si vienen
+  let src = '';
+  // Construir URL del embed de Google Maps exclusivamente con la información de ESTACIÓN
+  if (typeof mjson.lat === 'number' && typeof mjson.lng === 'number') {
+    // Mostrar marcador en lat,lng
+    src = `https://www.google.com/maps?q=${mjson.lat},${mjson.lng}&hl=es&z=16&output=embed`;
+  } else if (mjson.q) {
+    // Usar el nombre de la estación como query para que Maps intente localizarla
+    const q = encodeURIComponent(mjson.q + '');
+    src = `https://www.google.com/maps?q=${q}&hl=es&z=14&output=embed`;
+  }
+
+  if (!src) {
+    mapContainer.innerHTML = '<p class="err">No hay datos de ubicación para mostrar el mapa.</p>';
+    return;
+  }
+
+  // Crear o actualizar iframe
+  // Añadir título con el nombre de la estación (si viene)
+  let titleEl = mapContainer.querySelector('.station-map-title');
+  if (!titleEl) {
+    titleEl = document.createElement('div');
+    titleEl.className = 'station-map-title';
+    titleEl.style.fontWeight = '800';
+    titleEl.style.marginBottom = '6px';
+    mapContainer.insertBefore(titleEl, mapContainer.firstChild);
+  }
+  titleEl.textContent = mjson.name ? `Ubicación: ${mjson.name}` : 'Ubicación de la estación';
+
+  // Crear/actualizar enlace para abrir en Google Maps (fallback si el iframe no carga)
+  let linkEl = mapContainer.querySelector('.open-maps-link');
+  // construir URL pública de Google Maps (no embed)
+  let mapsUrl = '';
+  if (typeof mjson.lat === 'number' && typeof mjson.lng === 'number') {
+    mapsUrl = `https://www.google.com/maps/search/?api=1&query=${mjson.lat},${mjson.lng}`;
+  } else if (mjson.q) {
+    mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mjson.q + '')}`;
+  }
+  if (mapsUrl) {
+    if (!linkEl) {
+      linkEl = document.createElement('a');
+      linkEl.className = 'open-maps-link';
+      linkEl.target = '_blank';
+      linkEl.rel = 'noopener noreferrer';
+      titleEl.appendChild(linkEl);
+    }
+    linkEl.href = mapsUrl;
+    linkEl.textContent = 'Abrir en Google Maps';
+  }
+
+  let iframe = mapContainer.querySelector('iframe');
+  if (!iframe) {
+    iframe = document.createElement('iframe');
+    iframe.width = '100%';
+    iframe.height = '280';
+    iframe.style.border = '0';
+    iframe.loading = 'lazy';
+    mapContainer.appendChild(iframe);
+  }
+  // Asegurarse de usar sólo la información de la estación (no de rutas)
+  iframe.src = src;
+  // Si el iframe falla (bloqueo por navegador, políticas), mostramos mensaje y dejamos el enlace visible
+  iframe.onerror = () => {
+    let fail = mapContainer.querySelector('.map-load-fail');
+    if (!fail) {
+      fail = document.createElement('div');
+      fail.className = 'map-load-fail';
+      fail.style.marginTop = '8px';
+      fail.style.color = '#b00000';
+      mapContainer.appendChild(fail);
+    }
+    fail.innerHTML = 'No se pudo cargar el mapa embebido. Puedes abrir la ubicación en Google Maps con el enlace arriba.';
+  };
 }
 
 async function loadReports(API, isAdmin) {

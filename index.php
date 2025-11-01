@@ -33,7 +33,7 @@ $isAdmin   = $isLogged && strtolower($username) === 'admin';
       saveComment: 'logica/save_comment.php',
 
       // Auth
-      login: 'logica/login.php',
+      login: 'login.php',
       logout: 'logica/logout.php'
     };
   </script>
@@ -53,8 +53,8 @@ $isAdmin   = $isLogged && strtolower($username) === 'admin';
         <?php if ($isLogged): ?>
           <span class="hello">Hola, <?php echo htmlspecialchars($username); ?></span>
           <a class="btn btn-login" href="logica/logout.php">Cerrar sesión</a>
-        <?php else: ?>
-          <a class="btn btn-login" href="logica/login.php">Iniciar sesión</a>
+          <?php else: ?>
+          <a class="btn btn-login" href="login.php">Iniciar sesión</a>
         <?php endif; ?>
       </div>
     </div>
@@ -110,6 +110,15 @@ $isAdmin   = $isLogged && strtolower($username) === 'admin';
         </div>
       </div>
       <small class="updated">Actualizado: ahora</small>
+
+      <!-- Botón para rutas alternas y contenedor de resultados -->
+      <div class="station-footer">
+        <button id="alternateRoutesBtn" class="btn btn-solid" type="button">Ver rutas alternas</button>
+        <a id="openMapsBtn" class="btn btn-solid hidden" target="_blank" rel="noopener noreferrer">Abrir en Google Maps</a>
+        <div id="alternateRoutes" class="alternate-routes hidden" aria-live="polite"></div>
+        <!-- Contenedor del mapa de la estación (se muestra al seleccionar la estación) -->
+        <div id="stationMapContainer" class="alternate-routes hidden" aria-live="polite"></div>
+      </div>
     </section>
 
     <!-- REPORTES (siempre visibles; solo admin en esta lista) -->
